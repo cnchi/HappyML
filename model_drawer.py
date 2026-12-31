@@ -8,18 +8,38 @@ Created on Mon Jul 15 11:52:25 2019
 # In[] Import Area
 import numpy as np
 import matplotlib.pyplot as plt
-from matplotlib.colors import ListedColormap
+from matplotlib import font_manager
+from matplotlib.colors import ListedColormap, to_rgba_array
 import pandas as pd
+
+
+def _label_options(font, *labels):
+    if not font and any('\u3400' <= c <= '\u9fff' for text in labels for c in str(text)):
+        available = set(font_manager.get_font_names())
+        for family in ("Microsoft JhengHei", "Microsoft YaHei", "PingFang TC",
+                       "PingFang SC", "Noto Sans CJK TC", "Noto Sans CJK SC", "SimHei"):
+            if family in available:
+                font = family
+                break
+    return {"fontfamily": font} if font else {}
+
+
+def _two_features(x):
+    if x.ndim != 2 or x.shape[1] != 2:
+        print("ERROR: x must have only two features to draw!!")
+        return False
+    return True
+
+
+def _class_colors(colors, count):
+    if len(colors) < count:
+        return plt.get_cmap("tab20" if count <= 20 else "rainbow", count)
+    return ListedColormap(to_rgba_array(colors))
 
 # In[] sample_model(): Draw the model as line, and sample data as scatter
 # USAGE: model_drawer.sample_model(sample_data=(X_test, Y_test), model_data=(X_test, Y_pred))
 
 def sample_model(sample_data=None, sample_color="red", model_data=None, model_color="blue", title="", xlabel="", ylabel="", font=""):
-    # for showing Chinese characters
-    if font != "":
-        plt.rcParams['font.sans-serif']=[font]
-        plt.rcParams['axes.unicode_minus'] = False
-
     # Draw for Sample Data with Scatter Chart
     if sample_data != None:
         plt.scatter(sample_data[0], sample_data[1], color=sample_color)
@@ -30,9 +50,10 @@ def sample_model(sample_data=None, sample_color="red", model_data=None, model_co
 
     # Draw for title, xlabel, ylabel
     if sample_data!=None or model_data!=None:
-        plt.title(title)
-        plt.xlabel(xlabel)
-        plt.ylabel(ylabel)
+        options = _label_options(font, title, xlabel, ylabel)
+        plt.title(title, **options)
+        plt.xlabel(xlabel, **options)
+        plt.ylabel(ylabel, **options)
         plt.show()
 
 # In[] classify_result(): Visualize the result of classification
@@ -45,27 +66,15 @@ def sample_model(sample_data=None, sample_color="red", model_data=None, model_co
 # NOTE2: This function can only take 2 features to draw.  Make sure you selected "Best 2" features to train the classifier.
 
 def classify_result(x, y, classifier, fg_color=("orange", "blue"), bg_color=("red", "green"), title="", font=""):
+    if not _two_features(x):
+        return None
     # Get the xlabel & ylabel first
     xlabel = x.columns[0]
     ylabel = x.columns[1]
 
-    # Convert the color strings into hex codes
-    # This is for compatibility with ListedColormap when matplotlib >= 3.8.0
-    color_hex_codes = {
-        'red': '#FF0000',
-        'green': '#008000',
-        'blue': '#0000FF',
-        'yellow': '#FFFF00',
-        'cyan': '#00FFFF',
-        'magenta': '#FF00FF',
-        'black': '#000000',
-        'white': '#FFFFFF',
-        'orange': '#FFA500',
-        'purple': '#800080'
-    }
-
-    fg_color = [color_hex_codes[color] for color in fg_color]
-    bg_color = [color_hex_codes[color] for color in bg_color]
+    classes = np.unique(y)
+    foreground = _class_colors(fg_color, len(classes))
+    background = _class_colors(bg_color, len(classes))
 
     # Prepare each dot of background
     x = x.values
@@ -87,23 +96,19 @@ def classify_result(x, y, classifier, fg_color=("orange", "blue"), bg_color=("re
     # 4. After predict, use .values make DataFrame as NDArray
     # 5. Change 1D back to 2D as dimention X_background.shape
     Target_predict = pd.DataFrame(classifier.predict(pd.DataFrame(np.array([X_background.ravel(), Y_background.ravel()]).T))).values.reshape(X_background.shape)
-    plt.contourf(X_background, Y_background, Target_predict, alpha=0.75, cmap=ListedColormap(bg_color))
+    plt.contourf(X_background, Y_background, Target_predict, alpha=0.75, cmap=background)
 
     # Draw the sample data in dots
     # Iterate all types of Targets (e.g. Y_real = 0, Y_real = 1, ...)
-    for y_real_index, y_real in enumerate(np.unique(y)):
+    for y_real_index, y_real in enumerate(classes):
         row_selector = y.reshape(x.shape[0]) # y.ndim =2, we need 1D array to select rows of X
-        plt.scatter(x[row_selector == y_real, 0], x[row_selector == y_real, 1], c=[ListedColormap(fg_color)(y_real_index)], label=y_real)
+        plt.scatter(x[row_selector == y_real, 0], x[row_selector == y_real, 1], color=foreground(y_real_index), label=y_real)
 
     # Set the Title & Label
-    # for showing Chinese characters
-    if font != "":
-        plt.rcParams['font.sans-serif']=[font]
-        plt.rcParams['axes.unicode_minus'] = False
-
-    plt.title(title)
-    plt.xlabel(xlabel)
-    plt.ylabel(ylabel)
+    options = _label_options(font, title, xlabel, ylabel)
+    plt.title(title, **options)
+    plt.xlabel(xlabel, **options)
+    plt.ylabel(ylabel, **options)
     plt.legend(loc="best")
     plt.show()
 
@@ -144,8 +149,7 @@ matplotlib_axes_logger.setLevel('ERROR')
 
 def cluster_drawer(x, y, centroids, title="", font=""):
     # Check for x has only two columns
-    if x.shape[1] != 2:
-        print("ERROR: x must have only two features to draw!!")
+    if not _two_features(x):
         return None
 
     # Change y from DataFrame to NDArray
@@ -163,14 +167,10 @@ def cluster_drawer(x, y, centroids, title="", font=""):
     plt.scatter(centroids[:, 0], centroids[:, 1], s=200, c="black", marker="^", label="Centroids")
 
     # Labels & Legends
-    # for showing Chinese characters
-    if font != "":
-        plt.rcParams['font.sans-serif']=[font]
-        plt.rcParams['axes.unicode_minus'] = False
-
-    plt.title(title)
-    plt.xlabel(x.columns[0])
-    plt.ylabel(x.columns[1])
+    options = _label_options(font, title, *x.columns)
+    plt.title(title, **options)
+    plt.xlabel(x.columns[0], **options)
+    plt.ylabel(x.columns[1], **options)
     plt.legend(loc="best")
     plt.show()
 
@@ -185,11 +185,12 @@ def epochs_metrics_plot(history_dict, keys=(), title=None, xyLabel=[], ylim=(), 
     epochs = range(1, len(history_dict[keys[0]])+1)
     for i in range(len(keys)):
         plt.plot(epochs, history_dict[keys[i]], lineType[i])
+    options = _label_options("", title, *xyLabel)
     if title:
-        plt.title(title)
+        plt.title(title, **options)
     if len(xyLabel)==2:
-        plt.xlabel(xyLabel[0])
-        plt.ylabel(xyLabel[1])
+        plt.xlabel(xyLabel[0], **options)
+        plt.ylabel(xyLabel[1], **options)
     plt.legend(keys, loc="best")
     plt.show()
 
@@ -215,7 +216,7 @@ def show_first_n_images(x_ary, y_real=[], y_pred=[], first_n=5, font_size=18, co
             img_title = "real = {}".format(y_real[i])
         else:
             img_title = "real = {}\npred = {}".format(y_real[i], y_pred[i])
-        ax.set_title(img_title, fontsize=font_size)
+        ax.set_title(img_title, fontsize=font_size, **_label_options("", img_title))
 
         # Make X-axis, Y-axis without ticks
         ax.set_xticks([])
