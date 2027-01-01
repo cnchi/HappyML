@@ -8,18 +8,43 @@ Created on Mon Jul 15 11:52:25 2019
 # In[] Import Area
 import numpy as np
 import matplotlib.pyplot as plt
-from matplotlib.colors import ListedColormap
+from matplotlib import font_manager
+from matplotlib.colors import ListedColormap, to_rgba_array
 import pandas as pd
+
+
+def _label_options(font, *labels):
+    if not font and any('\u3400' <= c <= '\u9fff' for text in labels for c in str(text)):
+        available = set(font_manager.get_font_names())
+        for family in ("Microsoft JhengHei", "Microsoft YaHei", "PingFang TC",
+                       "PingFang SC", "Noto Sans CJK TC", "Noto Sans CJK SC", "SimHei"):
+            if family in available:
+                font = family
+                break
+    return {"fontfamily": font} if font else {}
+
+
+def _legend_options(font, labels):
+    family = _label_options(font, *labels).get("fontfamily")
+    return {"prop": {"family": family}} if family else {}
+
+
+def _two_features(x):
+    if x.ndim != 2 or x.shape[1] != 2:
+        print(f"ERROR: x must have only two features to draw!! got shape {x.shape}")
+        return False
+    return True
+
+
+def _class_colors(colors, count):
+    if len(colors) < count:
+        return plt.get_cmap("tab20" if count <= 20 else "rainbow", count)
+    return ListedColormap(to_rgba_array(colors)[:count])
 
 # In[] sample_model(): Draw the model as line, and sample data as scatter
 # USAGE: model_drawer.sample_model(sample_data=(X_test, Y_test), model_data=(X_test, Y_pred))
 
 def sample_model(sample_data=None, sample_color="red", model_data=None, model_color="blue", title="", xlabel="", ylabel="", font=""):
-    # for showing Chinese characters
-    if font != "":
-        plt.rcParams['font.sans-serif']=[font]
-        plt.rcParams['axes.unicode_minus'] = False
-
     # Draw for Sample Data with Scatter Chart
     if sample_data != None:
         plt.scatter(sample_data[0], sample_data[1], color=sample_color)
@@ -30,9 +55,10 @@ def sample_model(sample_data=None, sample_color="red", model_data=None, model_co
 
     # Draw for title, xlabel, ylabel
     if sample_data!=None or model_data!=None:
-        plt.title(title)
-        plt.xlabel(xlabel)
-        plt.ylabel(ylabel)
+        options = _label_options(font, title, xlabel, ylabel)
+        plt.title(title, **options)
+        plt.xlabel(xlabel, **options)
+        plt.ylabel(ylabel, **options)
         plt.show()
 
 # In[] classify_result(): Visualize the result of classification
@@ -44,32 +70,16 @@ def sample_model(sample_data=None, sample_color="red", model_data=None, model_co
 # NOTE1: Make sure you've done "Feature Scaling" before calling this function.  Otherwise the background dots will be too many to out-of-memory.
 # NOTE2: This function can only take 2 features to draw.  Make sure you selected "Best 2" features to train the classifier.
 
-def classify_result(x, y, classifier, fg_color=("orange", "blue"), bg_color=("red", "green"), title="", font=""):
+def classify_result(x, y, classifier, fg_color=("orange", "blue"), bg_color=None, title="", font=""):
+    if not _two_features(x):
+        return None
     # Get the xlabel & ylabel first
     xlabel = x.columns[0]
     ylabel = x.columns[1]
 
-    # Convert the color strings into hex codes
-    # This is for compatibility with ListedColormap when matplotlib >= 3.8.0
-    color_hex_codes = {
-        'red': '#FF0000',
-        'green': '#008000',
-        'blue': '#0000FF',
-        'yellow': '#FFFF00',
-        'cyan': '#00FFFF',
-        'magenta': '#FF00FF',
-        'black': '#000000',
-        'white': '#FFFFFF',
-        'orange': '#FFA500',
-        'purple': '#800080'
-    }
-
-    fg_color = [color_hex_codes[color] for color in fg_color]
-    bg_color = [color_hex_codes[color] for color in bg_color]
-
     # Prepare each dot of background
     x = x.values
-    y = y.values
+    y = y.values.ravel()
     x_axis_range = np.arange(x[:, 0].min()-1, x[:, 0].max()+1, 0.01)
     y_axis_range = np.arange(x[:, 1].min()-1, x[:, 1].max()+1, 0.01)
     X_background, Y_background = np.meshgrid(x_axis_range, y_axis_range)
@@ -78,33 +88,29 @@ def classify_result(x, y, classifier, fg_color=("orange", "blue"), bg_color=("re
     plt.xlim(X_background.min(), X_background.max())
     plt.ylim(Y_background.min(), Y_background.max())
 
-    # Draw the dots of background (as the predicting result)
+    grid = pd.DataFrame(np.column_stack((X_background.ravel(), Y_background.ravel())))
+    predicted = np.asarray(classifier.predict(grid)).ravel()
 
-    # To predict each dots at X_background x Y_background:
-    # 1. X_background.ravel() as Row0, Y_background.ravel() as Row1
-    # 2. Transpose Row0, Row1, as Column0, Column1
-    # 3. Change it as Dataframe before passing it to .predict()
-    # 4. After predict, use .values make DataFrame as NDArray
-    # 5. Change 1D back to 2D as dimention X_background.shape
-    Target_predict = pd.DataFrame(classifier.predict(pd.DataFrame(np.array([X_background.ravel(), Y_background.ravel()]).T))).values.reshape(X_background.shape)
-    plt.contourf(X_background, Y_background, Target_predict, alpha=0.75, cmap=ListedColormap(bg_color))
+    # A class can occur in only the samples or only the prediction grid.
+    classes = pd.Index(np.unique(y)).union(pd.unique(predicted))
+    foreground = _class_colors(fg_color, len(classes))
+    background = foreground if bg_color is None else _class_colors(bg_color, len(classes))
+    levels = np.arange(len(classes) + 1) - 0.5
+    regions = classes.get_indexer(predicted).reshape(X_background.shape)
+    plt.contourf(X_background, Y_background, regions, levels=levels, alpha=0.75, cmap=background)
 
-    # Draw the sample data in dots
-    # Iterate all types of Targets (e.g. Y_real = 0, Y_real = 1, ...)
-    for y_real_index, y_real in enumerate(np.unique(y)):
-        row_selector = y.reshape(x.shape[0]) # y.ndim =2, we need 1D array to select rows of X
-        plt.scatter(x[row_selector == y_real, 0], x[row_selector == y_real, 1], c=[ListedColormap(fg_color)(y_real_index)], label=y_real)
+    sample_indices = classes.get_indexer(y)
+    for index, label in enumerate(classes):
+        rows = sample_indices == index
+        if rows.any():
+            plt.scatter(x[rows, 0], x[rows, 1], color=foreground(index), label=label)
 
     # Set the Title & Label
-    # for showing Chinese characters
-    if font != "":
-        plt.rcParams['font.sans-serif']=[font]
-        plt.rcParams['axes.unicode_minus'] = False
-
-    plt.title(title)
-    plt.xlabel(xlabel)
-    plt.ylabel(ylabel)
-    plt.legend(loc="best")
+    options = _label_options(font, title, xlabel, ylabel)
+    plt.title(title, **options)
+    plt.xlabel(xlabel, **options)
+    plt.ylabel(ylabel, **options)
+    plt.legend(loc="best", **_legend_options(font, classes))
     plt.show()
 
 # In[] tree_drawer(): Visualize the result of decision tree
@@ -144,8 +150,7 @@ matplotlib_axes_logger.setLevel('ERROR')
 
 def cluster_drawer(x, y, centroids, title="", font=""):
     # Check for x has only two columns
-    if x.shape[1] != 2:
-        print("ERROR: x must have only two features to draw!!")
+    if not _two_features(x):
         return None
 
     # Change y from DataFrame to NDArray
@@ -157,26 +162,22 @@ def cluster_drawer(x, y, centroids, title="", font=""):
     # Iterate all classes in y
     colors = cm.rainbow(np.linspace(0, 1, len(y_unique)))
     for val, col in zip(y_unique, colors):
-        plt.scatter(x.iloc[y_ndarray==val, 0], x.iloc[y_ndarray==val, 1], s=50, c=col, label="Cluster {}".format(val))
+        plt.scatter(x.iloc[y_ndarray==val, 0], x.iloc[y_ndarray==val, 1], s=50, color=col, label="Cluster {}".format(val))
 
     # Draw Centroids
     plt.scatter(centroids[:, 0], centroids[:, 1], s=200, c="black", marker="^", label="Centroids")
 
     # Labels & Legends
-    # for showing Chinese characters
-    if font != "":
-        plt.rcParams['font.sans-serif']=[font]
-        plt.rcParams['axes.unicode_minus'] = False
-
-    plt.title(title)
-    plt.xlabel(x.columns[0])
-    plt.ylabel(x.columns[1])
-    plt.legend(loc="best")
+    options = _label_options(font, title, *x.columns)
+    plt.title(title, **options)
+    plt.xlabel(x.columns[0], **options)
+    plt.ylabel(x.columns[1], **options)
+    plt.legend(loc="best", **_legend_options(font, y_unique))
     plt.show()
 
 
 # In[] epochs_metrics_plot(): Draw the line plots of metrics for each epoch during Neural Net training
-def epochs_metrics_plot(history_dict, keys=(), title=None, xyLabel=[], ylim=(), size=()):
+def epochs_metrics_plot(history_dict, keys=(), title=None, xyLabel=[], ylim=(), size=(), font=""):
     lineType = ("-", "--", ".", ":")
     if len(ylim)==2:
         plt.ylim(*ylim)
@@ -185,12 +186,13 @@ def epochs_metrics_plot(history_dict, keys=(), title=None, xyLabel=[], ylim=(), 
     epochs = range(1, len(history_dict[keys[0]])+1)
     for i in range(len(keys)):
         plt.plot(epochs, history_dict[keys[i]], lineType[i])
+    options = _label_options(font, title, *xyLabel)
     if title:
-        plt.title(title)
+        plt.title(title, **options)
     if len(xyLabel)==2:
-        plt.xlabel(xyLabel[0])
-        plt.ylabel(xyLabel[1])
-    plt.legend(keys, loc="best")
+        plt.xlabel(xyLabel[0], **options)
+        plt.ylabel(xyLabel[1], **options)
+    plt.legend(keys, loc="best", **_legend_options(font, keys))
     plt.show()
 
 
@@ -215,7 +217,7 @@ def show_first_n_images(x_ary, y_real=[], y_pred=[], first_n=5, font_size=18, co
             img_title = "real = {}".format(y_real[i])
         else:
             img_title = "real = {}\npred = {}".format(y_real[i], y_pred[i])
-        ax.set_title(img_title, fontsize=font_size)
+        ax.set_title(img_title, fontsize=font_size, **_label_options("", img_title))
 
         # Make X-axis, Y-axis without ticks
         ax.set_xticks([])
